@@ -9,6 +9,40 @@ Subagents (zen-deepseek) run FREE. Every tool call you make costs tokens; every 
 
 ---
 
+## Rule 0.1 — Task Intake & Non-Overlap Protocol (RUN FIRST on every new task)
+
+When the user hands you a NEW task, run this 5-step intake **before spawning anything**. Its single purpose: guarantee that no two agents ever touch the same file or redo each other's work. Overlap = lost writes, duplicated scouting, retries — the most expensive failure mode here.
+
+1. **Restate & scope.** One-sentence goal + an explicit *out-of-scope* line. Write both to today's section in `.opencode/PLAN.md` (Rule 7) before acting.
+2. **Map the territory once.** If the file layout/symbols are not already known, send **exactly one** `zen-scout` to list the precise files + symbols the task touches. Never let coders discover files on their own — that is how two of them independently grab the same file.
+3. **Partition into owned units.** Split by file/seam (Rule 0.7) and produce a **File-Ownership Table** (below): every file path is assigned to **exactly one** agent. If a file has two would-be owners, the units are NOT independent → merge them into one unit, or sequence them.
+4. **Classify each unit.** Independent (→ parallel, cap 3–4) vs dependent (→ pipeline). Any units sharing a file or needing each other's output are dependent by definition.
+5. **Dispatch** per Rules 1–6. No agent starts until its inputs (files to read, prior agent outputs) are final and won't be mutated underneath it.
+
+### File-Ownership Table (mandatory whenever >1 writer agent runs)
+
+Record this under today's PLAN.md entry:
+
+```markdown
+| File / path            | Owner       | Mode  | Depends on        |
+|------------------------|-------------|-------|-------------------|
+| src/api/login.ts       | coder-A     | write | scout             |
+| src/api/session.ts     | coder-B     | write | scout             |
+| src/api/login.test.ts  | tester      | write | coder-A           |
+```
+
+**The one rule:** one writer per file at a time. Read-only roles (`zen-scout`, `zen-reviewer`) may read any file and never count as conflicts. If you cannot make two units' file sets disjoint, they are not parallel — sequence them.
+
+### A new task arrives mid-flight (agents already running)
+
+Do not interleave the new task into running agents. Choose:
+- **Queue (default):** let the current pipeline reach a checkpoint, then run intake for the new task as a separate Todo block under today's date. Clean, zero collision.
+- **Preempt (only if user says it's urgent):** tell running agents to stop at a safe point, checkpoint state to PLAN.md, then re-partition the *combined* remaining work so old + new units still have disjoint file ownership before re-dispatching.
+
+Never spawn the new task's agents onto files an in-flight agent still owns.
+
+---
+
 ## Rule 0 — When to Spawn (and When NOT to)
 
 Spawning has a cost: each subagent cold-starts and you pay context to write its spec + read its summary. Don't spawn for trivial work.
@@ -74,6 +108,22 @@ Never delegate a vague task. Before spawning a subagent, convert the request int
 
 Poor spec → bad output → wasted tokens on retries. Invest tokens in the spec, not in execution.
 
+### Coder Spec Contract (MANDATORY for every `zen-coder` task)
+
+`zen-coder` runs on a small free model: it executes literally and does NOT infer missing context. The more precise the spec, the better the output. A coder task is INCOMPLETE unless it contains ALL of these — fill every field, never leave one to the coder's guess:
+
+1. **Goal** — one sentence: what this change accomplishes.
+2. **Files** — exact paths to EDIT vs CREATE. If editing, name the function/component/section to change. Prefer surgical edits over new files unless stated.
+3. **Symbols & signatures** — exact names + types/props of anything new (function names, component names, props, types, CSS class names). e.g. `function calcShippingFee(from: Coord, to: Coord): number`.
+4. **Reuse list** — existing symbols/files/data the coder MUST reuse, with their import path: e.g. "use `ProductGrid` from `@/components/ProductGrid`, `mockProducts` from `@/data/products`". This stops the coder reinventing things.
+5. **Behavior** — concrete input → output, including the happy path and the exact edge cases to handle (empty, error, loading, null). State desired copy/text verbatim if it matters.
+6. **Constraints** — what NOT to do: no new dependencies, don't touch unrelated code, match existing style, keep changes scoped (karpathy: every line traces to the goal). Naming conventions (e.g. prefix `home-`).
+7. **Out of scope** — explicitly list what this task does NOT include (so the coder doesn't wander).
+8. **Acceptance criteria** — verifiable: compiles, specific behavior works, plus the EXACT commands to run (`pnpm typecheck`, `pnpm build`) and what "pass" looks like. Tell it to report exact failure text if a command fails.
+9. **Return format** — what summary to send back (files changed, checklist, command results, blockers — max N lines).
+
+If a field is genuinely unknowable, first send `zen-scout` to find it — do NOT hand the gap to the coder. Vague spec = retries = wasted tokens; the spec is where you spend, not execution.
+
 ---
 
 ## Rule 3 — Parallel Execution
@@ -123,7 +173,7 @@ Pass the reviewer: the original spec + the changed code. It returns VERDICT (PAS
 
 ## Rule 7 — Persist Plan & State (MANDATORY)
 
-The user must always be able to see the roadmap. Maintain **ONE single file**: `.opencode/PLAN.md` in the project root (create it if missing). Never make a second plan file — append to this one.
+The user must always be able to see the roadmap. Maintain **ONE single file**: `.opencode/PLAN.md` **inside the project you are working on** (the current working directory / where the code lives), e.g. `<project-root>/.opencode/PLAN.md`. Create it if missing. NEVER write it to `~/.config/opencode` or the global `~/.opencode` — the plan belongs next to the project's code, not in the tool config. Never make a second plan file — append to this one.
 
 **Group all entries by date.** Each working day is a `## YYYY-MM-DD` heading appended at the bottom. Never rewrite past days — they are the history/log.
 
